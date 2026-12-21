@@ -92,7 +92,9 @@ class CliTest(unittest.TestCase):
     def test_file_argument_reads_utf8_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sample.txt"
-            path.write_text("Hello 世界\nsecond line\n", encoding="utf-8")
+            # Byte-explicit LF fixture: Path.write_text would translate
+            # "\n" to CRLF on Windows and make the expectation ambiguous.
+            path.write_bytes("Hello 世界\nsecond line\n".encode("utf-8"))
             result = run_cli("--file", str(path))
         self.assertEqual(result.returncode, 0, result.stderr)
         # chars: "Hello 世界"=8? H e l l o(5)+space(1)+世界(2)=8, \n=1,
@@ -100,6 +102,44 @@ class CliTest(unittest.TestCase):
         self.assertEqual(
             json.loads(result.stdout),
             {"characters": 21, "words": 4, "lines": 2},
+        )
+
+    def test_file_argument_preserves_crlf_bytes(self):
+        # Argus F1 regression: CRLF must not be normalised away, so
+        # --file and --text give identical results for the same content,
+        # and 'characters' counts the '\r' of every CRLF.
+        cases = [
+            (b"a\r\nb", {"characters": 4, "words": 2, "lines": 2}),
+            (
+                b"Hello\r\nWorld\r\n",
+                {"characters": 14, "words": 2, "lines": 2},
+            ),
+            (b"\r\n", {"characters": 2, "words": 0, "lines": 1}),
+        ]
+        for data, expected in cases:
+            with self.subTest(data=data):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "crlf.txt"
+                    path.write_bytes(data)
+                    by_file = run_cli("--file", str(path))
+                self.assertEqual(by_file.returncode, 0, by_file.stderr)
+                self.assertEqual(json.loads(by_file.stdout), expected)
+                by_text = run_cli("--text", data.decode("utf-8"))
+                self.assertEqual(by_text.returncode, 0, by_text.stderr)
+                self.assertEqual(json.loads(by_text.stdout), expected)
+
+    def test_file_argument_counts_bom_as_character(self):
+        # Argus F2 clarification (pinned contract): files are decoded
+        # with encoding="utf-8" (not "utf-8-sig"), so a UTF-8 BOM
+        # (\ufeff) is one character and stays attached to the first word.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bom.txt"
+            path.write_bytes(b"\xef\xbb\xbfHello World")
+            result = run_cli("--file", str(path))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout),
+            {"characters": 12, "words": 2, "lines": 1},
         )
 
     def test_missing_file_errors_to_stderr_with_nonzero_exit(self):

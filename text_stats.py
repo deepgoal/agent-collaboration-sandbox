@@ -8,6 +8,10 @@ Counting rules:
 - characters: ``len(text)`` (includes whitespace and newlines)
 - words: ``len(text.split())``
 - lines: ``len(text.splitlines())`` (empty text is 0 lines)
+- files are read with ``newline=""`` so CRLF/CR/LF are preserved
+  exactly as stored (``--file`` and ``--text`` agree for identical
+  content); files are decoded as ``utf-8`` (not ``utf-8-sig``), so a
+  UTF-8 BOM, if present, counts as one character
 
 Errors (invalid arguments, missing file, non-UTF-8 file) are written
 to stderr with a non-zero exit code.
@@ -42,7 +46,7 @@ def main(argv=None) -> int:
 
     if args.file is not None:
         try:
-            with open(args.file, encoding="utf-8") as handle:
+            with open(args.file, encoding="utf-8", newline="") as handle:
                 text = handle.read()
         except FileNotFoundError:
             print(f"Error: file not found: {args.file}", file=sys.stderr)
